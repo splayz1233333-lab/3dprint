@@ -1,0 +1,216 @@
+/*  
+======================================================
+   3D PRINTING BUSINESS WEBSITE — SINGLE FILE BUILD
+======================================================
+ Includes:
+  - Landing Page + Pricing Calculator
+  - STL Upload
+  - Email Notifications
+  - Admin Dashboard
+  - SQLite database
+======================================================
+*/
+
+const express = require("express");
+const multer = require("multer");
+const nodemailer = require("nodemailer");
+const sqlite3 = require("sqlite3");
+const path = require("path");
+
+const app = express();
+const PORT = 3000;
+
+// -------------------------------
+// DATABASE
+// -------------------------------
+const db = new sqlite3.Database("database.sqlite");
+db.run(`CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT,
+    message TEXT,
+    file TEXT,
+    created_at TEXT
+)`);
+
+// -------------------------------
+// FILE UPLOAD
+// -------------------------------
+const storage = multer.diskStorage({
+    destination: (req, file, cb) => cb(null, "uploads/"),
+    filename: (req, file, cb) =>
+        cb(null, Date.now() + path.extname(file.originalname))
+});
+
+const upload = multer({ storage });
+
+// -------------------------------
+// EMAIL SYSTEM
+// -------------------------------
+// ⚠️ Replace with your Gmail + app password
+const transporter = nodemailer.createTransport({
+    service: "gmail",
+    auth: {
+        user: "YOUR_EMAIL@gmail.com",
+        pass: "YOUR_APP_PASSWORD"
+    }
+});
+
+// -------------------------------
+// ROUTES
+// -------------------------------
+
+// === LANDING PAGE HTML ===
+const mainHTML = `
+<!DOCTYPE html>
+<html>
+<head>
+<title>3D Printing Service</title>
+<style>
+body { font-family: Arial; background: #f4f6f8; margin: 0; }
+header { text-align: center; padding: 40px; background: #222; color: white; }
+.form { max-width: 500px; margin: 40px auto; background: white; padding: 20px; border-radius: 10px; }
+label { font-weight: bold; margin-top: 10px; display: block; }
+input, select, textarea { width: 100%; padding: 10px; margin-top: 5px; border-radius: 6px; border: 1px solid #bbb; }
+button { width: 100%; padding: 12px; margin-top: 20px; background: #0072ff; color: white; border: none; border-radius: 6px; cursor: pointer; }
+button:hover { background: #0056d6; }
+.price { font-weight: bold; margin-top: 10px; font-size: 18px; }
+footer { text-align: center; padding: 20px; background: #ddd; margin-top: 40px; }
+</style>
+</head>
+<body>
+
+<header>
+<h1>3D Printing Services</h1>
+<p>Upload an STL file or send us a custom request</p>
+</header>
+
+<div class="form">
+<h2>Pricing Calculator</h2>
+<label>Estimated Weight (g):</label>
+<input type="number" id="weight">
+<label>Material:</label>
+<select id="material">
+<option value="0.20">PLA ($0.20/g)</option>
+<option value="0.25">ABS ($0.25/g)</option>
+<option value="0.30">PETG ($0.30/g)</option>
+</select>
+<p class="price">Estimated Price: <span id="p">$0.00</span></p>
+</div>
+
+<div class="form">
+<form action="/submit" method="POST" enctype="multipart/form-data">
+<label>Upload STL (optional):</label>
+<input type="file" name="stl" accept=".stl">
+
+<label>Description:</label>
+<textarea name="message" required></textarea>
+
+<label>Your Email:</label>
+<input type="email" name="email" required>
+
+<button>Submit Request</button>
+</form>
+</div>
+
+<footer>© 2025 3D Printing Business</footer>
+
+<script>
+function calc() {
+  let w = parseFloat(document.getElementById("weight").value) || 0;
+  let rate = parseFloat(document.getElementById("material").value);
+  document.getElementById("p").textContent = "$" + (w * rate).toFixed(2);
+}
+document.getElementById("weight").addEventListener("input", calc);
+document.getElementById("material").addEventListener("change", calc);
+</script>
+
+</body>
+</html>
+`;
+
+
+// === ADMIN PAGE HTML ===
+const adminHTML = `
+<!DOCTYPE html>
+<html>
+<head>
+<title>Admin Dashboard</title>
+<style>
+body { font-family: Arial; background: #f4f6f8; padding: 20px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 10px; border: 1px solid #888; }
+th { background: #222; color: white; }
+</style>
+</head>
+<body>
+<h1>Admin Dashboard</h1>
+<table>
+<thead>
+<tr>
+<th>ID</th><th>Email</th><th>Message</th><th>File</th><th>Date</th>
+</tr>
+</thead>
+<tbody id="rows"></tbody>
+</table>
+
+<script>
+fetch("/admin/data").then(r => r.json()).then(data => {
+    let tbody = document.getElementById("rows");
+    data.forEach(j => {
+        tbody.innerHTML += \`
+        <tr>
+            <td>\${j.id}</td>
+            <td>\${j.email}</td>
+            <td>\${j.message}</td>
+            <td>\${j.file || "None"}</td>
+            <td>\${j.created_at}</td>
+        </tr>\`;
+    });
+});
+</script>
+</body>
+</html>
+`;
+
+
+// -------------------------------
+// MAIN ROUTES
+// -------------------------------
+app.get("/", (req, res) => res.send(mainHTML));
+app.get("/admin", (req, res) => res.send(adminHTML));
+
+// STORE JOB SUBMISSION
+app.post("/submit", upload.single("stl"), (req, res) => {
+    const { message, email } = req.body;
+    const file = req.file ? req.file.filename : null;
+    const created_at = new Date().toISOString();
+
+    db.run(
+        `INSERT INTO jobs (email, message, file, created_at) VALUES (?,?,?,?)`,
+        [email, message, file, created_at]
+    );
+
+    // Send email confirmation
+    transporter.sendMail({
+        from: "YOUR_EMAIL@gmail.com",
+        to: email,
+        subject: "Your 3D Print Request Was Received",
+        text: "Thank you! We will send your quote soon."
+    });
+
+    res.send("<h2>Request received! Check your email.</h2>");
+});
+
+// ADMIN DATA API
+app.get("/admin/data", (req, res) => {
+    db.all(`SELECT * FROM jobs ORDER BY id DESC`, (err, rows) => {
+        res.json(rows);
+    });
+});
+
+// -------------------------------
+// START SERVER
+// -------------------------------
+app.listen(PORT, () => {
+    console.log(`Server running at http://localhost:${PORT}`);
+});
